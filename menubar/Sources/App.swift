@@ -5,12 +5,17 @@ import SwiftUI
 @main
 struct ClaudeLimitsApp: App {
     @StateObject private var limits = Limits()
+    @StateObject private var activity = Activity()
 
     var body: some Scene {
         MenuBarExtra {
-            Panel(limits: limits)
+            Panel(limits: limits, activity: activity)
         } label: {
-            Image(nsImage: Meter.image(limits.accounts.map(\.highest)))
+            Image(nsImage: Meter.image(
+                limits.accounts.map(\.highest),
+                active: limits.accounts.map { activity.count($0) > 0 },
+                phase: activity.phase
+            ))
             Text(limits.accounts.isEmpty ? "–" : limits.accounts.map(Self.percent).joined(separator: " · "))
         }
         .menuBarExtraStyle(.window)
@@ -21,23 +26,37 @@ struct ClaudeLimitsApp: App {
     }
 }
 
-/// One small level bar per account, each filled to that account's highest limit.
+/// One small level bar per account, each filled to that account's highest limit. While OpenCode is using an account,
+/// a band of light climbs its bar and the other accounts' bars dim.
 enum Meter {
-    static func image(_ levels: [Double?]) -> NSImage {
+    static func image(_ levels: [Double?], active: [Bool] = [], phase: Double = 0) -> NSImage {
         let bars = max(levels.count, 1)
         let width: CGFloat = 5
         let gap: CGFloat = 2
         let height: CGFloat = 12
+        let anyActive = active.contains(true)
         let size = NSSize(width: CGFloat(bars) * width + CGFloat(bars - 1) * gap, height: height)
         let image = NSImage(size: size, flipped: false) { _ in
             for index in 0..<bars {
                 let x = CGFloat(index) * (width + gap)
-                NSColor.black.withAlphaComponent(0.3).setFill()
+                let using = index < active.count && active[index]
+                let strength: CGFloat = anyActive && !using ? 0.45 : 1
+                NSColor.black.withAlphaComponent(0.3 * strength).setFill()
                 NSBezierPath(roundedRect: NSRect(x: x, y: 0, width: width, height: height), xRadius: 1.5, yRadius: 1.5).fill()
-                guard index < levels.count, let level = levels[index] else { continue }
-                let filled = max(2, height * min(level, 100) / 100)
-                NSColor.black.setFill()
-                NSBezierPath(roundedRect: NSRect(x: x, y: 0, width: width, height: filled), xRadius: 1.5, yRadius: 1.5).fill()
+                if index < levels.count, let level = levels[index] {
+                    let filled = max(2, height * min(level, 100) / 100)
+                    NSColor.black.withAlphaComponent(strength).setFill()
+                    NSBezierPath(roundedRect: NSRect(x: x, y: 0, width: width, height: filled), xRadius: 1.5, yRadius: 1.5).fill()
+                }
+                guard using else { continue }
+                // The band climbs the whole bar, over the empty track too, so it reads at any level.
+                let band: CGFloat = 4
+                let y = CGFloat(phase) * (height + band) - band
+                NSGraphicsContext.saveGraphicsState()
+                NSBezierPath(roundedRect: NSRect(x: x, y: 0, width: width, height: height), xRadius: 1.5, yRadius: 1.5).addClip()
+                NSColor.black.withAlphaComponent(0.75).setFill()
+                NSRect(x: x, y: y, width: width, height: band).fill()
+                NSGraphicsContext.restoreGraphicsState()
             }
             return true
         }
@@ -48,6 +67,7 @@ enum Meter {
 
 struct Panel: View {
     @ObservedObject var limits: Limits
+    @ObservedObject var activity: Activity
     @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
@@ -59,7 +79,7 @@ struct Panel: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(limits.accounts) { account in
-                AccountView(account: account)
+                AccountView(account: account, requests: activity.count(account))
                 Divider()
             }
             HStack(spacing: 12) {
@@ -88,6 +108,8 @@ struct Panel: View {
 
 struct AccountView: View {
     let account: Account
+    /// Requests OpenCode is running on this account right now.
+    let requests: Int
     @State private var confirming = false
     @State private var problem: String?
 
@@ -99,7 +121,9 @@ struct AccountView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
-                if let plan = account.plan {
+                if requests > 0 {
+                    Text(requests == 1 ? "In use · 1 request" : "In use · \(requests) requests")
+                } else if let plan = account.plan {
                     Text(plan).foregroundStyle(.secondary)
                 }
             }
@@ -116,7 +140,7 @@ struct AccountView: View {
                         Text(limit.label)
                             .lineLimit(1)
                             .frame(width: 96, alignment: .leading)
-                        Bar(percent: limit.percent)
+                        Bar(percent: limit.percent, active: requests > 0)
                         Text("\(Int(limit.percent.rounded()))%")
                             .monospacedDigit()
                             .frame(width: 38, alignment: .trailing)
@@ -165,6 +189,8 @@ struct AccountView: View {
 
 struct Bar: View {
     let percent: Double
+    /// OpenCode is using this bar's account, so a band of light travels along it.
+    var active = false
 
     var body: some View {
         GeometryReader { box in
@@ -172,6 +198,7 @@ struct Bar: View {
                 Capsule().fill(.quaternary)
                 Capsule().fill(color).frame(width: percent > 0 ? max(4, box.size.width * min(percent, 100) / 100) : 0)
             }
+            .modifier(Sweep(active: active, size: box.size))
         }
         .frame(height: 6)
     }
@@ -208,6 +235,35 @@ enum Reset {
             return NSWorkspace.shared.open(script) ? nil : "Could not open Terminal."
         } catch {
             return error.localizedDescription
+        }
+    }
+}
+
+
+/// Runs the Sweep.metal shader over a bar while it is active, and nothing otherwise.
+struct Sweep: ViewModifier {
+    let active: Bool
+    let size: CGSize
+    private static let start = Date()
+    static let library: ShaderLibrary? = {
+        let url = ProcessInfo.processInfo.environment["CLAUDE_LIMITS_METALLIB"].map(URL.init(fileURLWithPath:))
+            ?? Bundle.main.url(forResource: "default", withExtension: "metallib")
+        return url.map { ShaderLibrary(url: $0) }
+    }()
+
+    func body(content: Content) -> some View {
+        if active, let library = Self.library {
+            TimelineView(.animation) { context in
+                content.colorEffect(
+                    library.sweep(
+                        .float2(size),
+                        .float(context.date.timeIntervalSince(Self.start)),
+                        .color(.accentColor)
+                    )
+                )
+            }
+        } else {
+            content
         }
     }
 }

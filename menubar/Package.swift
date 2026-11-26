@@ -4,5 +4,5 @@ import PackageDescription
 let package = Package(
     name: "ClaudeLimits",
     platforms: [.macOS(.v14)],
-    targets: [.executableTarget(name: "ClaudeLimits", path: "Sources")]
+    targets: [.executableTarget(name: "ClaudeLimits", path: "Sources", exclude: ["Sweep.metal"])]
 )

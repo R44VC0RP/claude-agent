@@ -14,8 +14,11 @@ claude=$(command -v claude) || { echo "Claude Code is not installed" >&2; exit 1
 swift build -c release --package-path "$root"
 
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$root/.build/release/ClaudeLimits" "$app/Contents/MacOS/ClaudeLimits"
+# The shader for the bar of an account in use. Without it the panel shows plain bars.
+xcrun metal -c "$root/Sources/Sweep.metal" -o "$root/.build/Sweep.air"
+xcrun metallib "$root/.build/Sweep.air" -o "$app/Contents/Resources/default.metallib"
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

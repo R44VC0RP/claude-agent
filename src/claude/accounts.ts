@@ -3,6 +3,7 @@ export * as ClaudeAccounts from "./accounts.js"
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import { Effect, Option, Schema } from "effect"
 import { ClaudeAgentError } from "../language-model/claude-agent-error.js"
+import { ClaudeActivity } from "./activity.js"
 import { ClaudeQueryOptions } from "./query-options.js"
 import type { ClaudeSessions } from "./sessions.js"
 
@@ -80,7 +81,7 @@ export function make(input: { readonly sessions: ClaudeSessions.Interface; reado
     const { CLAUDE_CONFIG_DIR: _, ...connection } = request.connection ?? {}
     // An API key or token logs in the same way whatever the folder, so those requests never rotate.
     if (configDirs.length < 2 || connection.ANTHROPIC_API_KEY || connection.ANTHROPIC_AUTH_TOKEN) {
-      return yield* input.sessions.run(request)
+      return yield* ClaudeActivity.track(request.connection?.CLAUDE_CONFIG_DIR, input.sessions.run(request))
     }
     const own = request.sessionID ? yield* read(`accounts/${request.sessionID}`) : undefined
     const last = yield* read(LAST)
@@ -113,11 +114,14 @@ export function make(input: { readonly sessions: ClaudeSessions.Interface; reado
         limit(error)
         wait(request, configDirs, refused)
       })
-      yield* input.sessions.run({
-        ...request,
-        connection: { ...connection, ...ClaudeQueryOptions.configEnv(dir) },
-        emit: attempt.emit,
-      })
+      yield* ClaudeActivity.track(
+        dir,
+        input.sessions.run({
+          ...request,
+          connection: { ...connection, ...ClaudeQueryOptions.configEnv(dir) },
+          emit: attempt.emit,
+        }),
+      )
       const error = attempt.error()
       if (!error) {
         // A side call never moves its chat, because the side call's model may have hit a limit of its own.
