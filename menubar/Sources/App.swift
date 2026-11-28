@@ -1,5 +1,4 @@
 import AppKit
-import ServiceManagement
 import SwiftUI
 
 @main
@@ -68,7 +67,6 @@ enum Meter {
 struct Panel: View {
     @ObservedObject var limits: Limits
     @ObservedObject var activity: Activity
-    @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -86,15 +84,6 @@ struct Panel: View {
                 Button("Refresh") { limits.refresh() }
                     .disabled(limits.loading)
                     .keyboardShortcut("r")
-                Toggle("Open at login", isOn: $opensAtLogin)
-                    .toggleStyle(.checkbox)
-                    .onChange(of: opensAtLogin) { _, enabled in
-                        do {
-                            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-                        } catch {
-                            opensAtLogin = SMAppService.mainApp.status == .enabled
-                        }
-                    }
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")

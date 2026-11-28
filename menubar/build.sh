@@ -44,4 +44,25 @@ cat > "$app/Contents/Info.plist" <<EOF
 </plist>
 EOF
 codesign --force --sign - "$app"
+
+# Start the app at login, and again if it crashes. Quitting it from its panel keeps it quit until the next login.
+label=dev.vogel.claude-limits
+agent="$HOME/Library/LaunchAgents/$label.plist"
+mkdir -p "$HOME/Library/LaunchAgents"
+cat > "$agent" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key><array><string>$app/Contents/MacOS/ClaudeLimits</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>
+EOF
+launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+pkill -x ClaudeLimits 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$agent"
 echo "$app"
