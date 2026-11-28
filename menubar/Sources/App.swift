@@ -141,6 +141,10 @@ struct AccountView: View {
                     }
                 }
             }
+            if let resets = account.resets, resets.count > 0 {
+                Text(Self.held(resets))
+                    .foregroundStyle(.secondary)
+            }
             if account.resettable != nil {
                 if confirming {
                     // Claude Code uses the reset as soon as the command runs, so the question is asked here.
@@ -164,6 +168,12 @@ struct AccountView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private static func held(_ resets: Resets) -> String {
+        let count = resets.count == 1 ? "1 limit reset held" : "\(resets.count) limit resets held"
+        guard let date = resets.firstExpires else { return count }
+        return "\(count) · first expires \(date.formatted(.dateTime.month(.abbreviated).day().hour().minute()))"
     }
 
     private static func resets(_ date: Date) -> String {

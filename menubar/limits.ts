@@ -1,11 +1,13 @@
-// Prints each Claude account's plan limits as JSON, for the menu bar app. No prompt is sent, so no tokens are used.
-// Accounts are the folders given as arguments, else `configDir` in the global opencode.json, else the default login.
+// Prints each Claude account's plan limits as JSON, for the menu bar app, then the Codex CLI's ChatGPT plan limits when
+// Codex is installed. No prompt is sent, so no tokens are used.
+// Claude accounts are the folders given as arguments, else `configDir` in the global opencode.json, else the default login.
 import { query } from "@anthropic-ai/claude-agent-sdk"
 import { readFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import which from "which"
 import { ClaudeQueryOptions } from "../src/claude/query-options.js"
+import * as Codex from "./codex.js"
 
 interface Limit {
   // The window's name in Claude Code's usage data, such as five_hour. Model windows are `model:<name>`.
@@ -113,5 +115,9 @@ const dirs = (given.length > 0 ? given : await configured()).map(
   (dir) => ClaudeQueryOptions.configEnv(dir).CLAUDE_CONFIG_DIR,
 )
 if (dirs.length === 0) dirs.push(undefined)
-console.log(JSON.stringify({ accounts: await Promise.all(dirs.map((dir) => account(executable, dir))) }))
+const [claude, openai] = await Promise.all([
+  Promise.all(dirs.map((dir) => account(executable, dir))),
+  Codex.read(TIMEOUT_MS),
+])
+console.log(JSON.stringify({ accounts: openai ? [...claude, openai] : claude }))
 process.exit(0)

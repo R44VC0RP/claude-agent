@@ -8,20 +8,30 @@ struct Limit: Decodable, Identifiable {
     let resetsAt: Date?
 }
 
+struct Resets: Decodable {
+    /// Limit resets the account holds and can use.
+    let count: Int
+    let firstExpires: Date?
+}
+
 struct Account: Decodable, Identifiable {
+    /// `openai` for the Codex CLI's ChatGPT login; absent for Claude accounts.
+    let provider: String?
     /// Absent for the default login in ~/.claude.
     let dir: String?
     let email: String?
     let plan: String?
     let limits: [Limit]
     let error: String?
+    let resets: Resets?
 
-    var id: String { dir ?? "default" }
+    var isClaude: Bool { provider == nil }
+    var id: String { provider ?? dir ?? "default" }
     var name: String { email ?? dir.map { ($0 as NSString).lastPathComponent } ?? "Default login" }
     /// The limit closest to running out, which is the one that stops the account.
     var highest: Double? { limits.map(\.percent).max() }
     /// The limit Claude Code's /limit-reset refills, once it is reached and a reset has something to give back.
-    var resettable: Limit? { limits.first { $0.id == "five_hour" && $0.percent >= 100 } }
+    var resettable: Limit? { isClaude ? limits.first { $0.id == "five_hour" && $0.percent >= 100 } : nil }
 }
 
 struct Report: Decodable {

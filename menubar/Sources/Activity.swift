@@ -22,7 +22,8 @@ final class Activity: ObservableObject {
 
     var any: Bool { !requests.isEmpty }
 
-    func count(_ account: Account) -> Int { requests[Self.key(account)] ?? 0 }
+    /// Only Claude accounts are counted: the plugin sees no other provider's requests.
+    func count(_ account: Account) -> Int { account.isClaude ? requests[Self.key(account)] ?? 0 : 0 }
 
     static func key(_ account: Account) -> String {
         account.dir ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude").path

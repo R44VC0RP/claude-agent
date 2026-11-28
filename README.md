@@ -114,6 +114,8 @@ menubar/build.sh && open "$HOME/Applications/Claude Limits.app"
 
 When an account reaches its 5-hour limit, its section shows **Reset 5-hour limit…**. After you confirm, it opens Claude Code in Terminal on that account and runs `/limit-reset`, which uses the account's limit reset right away if it has one. Nothing runs it on its own.
 
+When the Codex CLI is installed and signed in with ChatGPT, the app also shows that plan's limits and how many usage-limit resets it holds, read through `codex app-server`.
+
 The build also installs a login agent (`~/Library/LaunchAgents/dev.vogel.claude-limits.plist`) that starts the app at login and again if it crashes. **Quit** keeps it closed until the next login.
 
 The app runs `menubar/limits.ts` from this folder with Bun, so rebuild it after moving the folder.
