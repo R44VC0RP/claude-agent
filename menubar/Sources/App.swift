@@ -15,13 +15,34 @@ struct ClaudeLimitsApp: App {
                 active: limits.accounts.map { activity.count($0) > 0 },
                 phase: activity.phase
             ))
-            Text(limits.accounts.isEmpty ? "–" : limits.accounts.map(Self.percent).joined(separator: " · "))
+            Text(Self.summary(limits.accounts, activity: activity))
         }
         .menuBarExtraStyle(.window)
     }
 
-    private static func percent(_ account: Account) -> String {
-        account.highest.map { "\(Int($0.rounded()))%" } ?? "–"
+    /// One number per service, the one that says how much room is left right now; the bars show every account.
+    /// Claude: the account in use, else the one with the most room. ChatGPT: its fullest limit.
+    static func summary(_ accounts: [Account], activity: Activity) -> String {
+        var parts: [String] = []
+        let claude = accounts.filter(\.isClaude)
+        if !claude.isEmpty {
+            let open = claude.filter { ($0.highest ?? 0) < 100 }
+            let current = claude.first { activity.count($0) > 0 } ?? open.min { ($0.highest ?? 0) < ($1.highest ?? 0) }
+            if let current {
+                let free = open.count == claude.count ? "" : " (\(open.count)/\(claude.count) free)"
+                parts.append("Claude \(percent(current.highest))\(free)")
+            } else {
+                parts.append("Claude full")
+            }
+        }
+        if let openai = accounts.first(where: { $0.provider == "openai" }) {
+            parts.append("GPT \(percent(openai.highest))")
+        }
+        return parts.isEmpty ? "–" : parts.joined(separator: " · ")
+    }
+
+    private static func percent(_ value: Double?) -> String {
+        value.map { "\(Int($0.rounded()))%" } ?? "–"
     }
 }
 
