@@ -96,12 +96,11 @@ describe("Claude accounts", () => {
     }),
   )
 
-  test("a chat stopped by a limit retries when it can carry on, and other failures do not retry", () => {
-    expect(ClaudeSessionHooks.retryDecision(undefined, 1_000, 0)).toEqual({ retry: false })
-    expect(ClaudeSessionHooks.retryDecision(900, 1_000, 0)).toEqual({ retry: true, delay: 0 })
-    // A reset that is still ahead is waited for, with a margin that differs between chats.
-    expect(ClaudeSessionHooks.retryDecision(61_000, 1_000, 0)).toEqual({ retry: true, delay: 75_000 })
-    expect(ClaudeSessionHooks.retryDecision(61_000, 1_000, 0.5)).toEqual({ retry: true, delay: 90_000 })
+  test("a chat stopped by a limit retries only when another account is free, and fails when all are at a limit", () => {
+    expect(ClaudeSessionHooks.retryDecision(undefined, 1_000)).toEqual({ retry: false })
+    expect(ClaudeSessionHooks.retryDecision(900, 1_000)).toEqual({ retry: true, delay: 0 })
+    // Every account is at its limit until a reset that is still ahead: the turn fails instead of waiting for it.
+    expect(ClaudeSessionHooks.retryDecision(61_000, 1_000)).toEqual({ retry: false })
   })
 
   it.effect("a refused chat retries unseen on the next account and stays there", () =>

@@ -54,15 +54,15 @@ export const register = Effect.fn("ClaudeSessionHooks.register")(function* (
     "retry",
     (event) =>
       Effect.sync(() => {
-        event.decision = retryDecision(accounts.resumeAt(event.sessionID), Date.now(), Math.random())
+        event.decision = retryDecision(accounts.resumeAt(event.sessionID), Date.now())
       }),
     { providerID: ClaudeProvider.ID },
   )
 })
 
-// A limit that resets later is given a margin, spread out so a burst of waiting chats does not resume in one instant.
-export function retryDecision(resumeAt: number | undefined, now: number, spread: number): SessionRetryDecision {
-  if (resumeAt === undefined) return { retry: false }
-  if (resumeAt <= now) return { retry: true, delay: 0 }
-  return { retry: true, delay: resumeAt - now + 15_000 + Math.floor(spread * 30_000) }
+// A chat stopped by a limit only retries when another account is free now. When every account is at its limit, the
+// error, which names the first reset, ends the turn, so the user or a parent agent can switch model instead of waiting.
+export function retryDecision(resumeAt: number | undefined, now: number): SessionRetryDecision {
+  if (resumeAt === undefined || resumeAt > now) return { retry: false }
+  return { retry: true, delay: 0 }
 }
