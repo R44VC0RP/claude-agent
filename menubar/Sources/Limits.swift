@@ -45,6 +45,7 @@ final class Limits: ObservableObject {
     @Published private(set) var failure: String?
     @Published private(set) var loading = false
     private var loaded: Date?
+    let history = History()
 
     init() {
         refresh()
@@ -69,6 +70,7 @@ final class Limits: ObservableObject {
             switch result {
             case .success(let report):
                 accounts = report.accounts
+                history.record(report.accounts)
                 failure = report.error
             case .failure(let error):
                 failure = error.message

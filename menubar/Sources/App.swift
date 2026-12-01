@@ -89,87 +89,230 @@ struct Panel: View {
     @ObservedObject var limits: Limits
     @ObservedObject var activity: Activity
 
+    private var claude: [Account] { limits.accounts.filter { $0.isClaude } }
+    private var openai: [Account] { limits.accounts.filter { $0.provider == "openai" } }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let pools = Pools.make(limits.accounts, history: limits.history)
+        VStack(alignment: .leading, spacing: 14) {
             if let failure = limits.failure {
                 Text(failure)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(limits.accounts) { account in
-                AccountView(account: account, requests: activity.count(account))
-                Divider()
+            if !claude.isEmpty {
+                Section(title: "Claude", detail: claude.count == 1 ? "1 account" : "\(claude.count) accounts") {
+                    ForEach(pools.filter { $0.id.hasPrefix("claude:") }) { pool in
+                        PoolRow(pool: pool, activity: activity)
+                    }
+                    AccountTable(accounts: claude, activity: activity)
+                }
             }
+            ForEach(openai) { account in
+                Divider()
+                Section(title: "ChatGPT", detail: account.email ?? "") {
+                    if let error = account.error {
+                        Text(error).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(pools.filter { pool in pool.shares.contains { $0.account.id == account.id } }) { pool in
+                        PoolRow(pool: pool, activity: activity)
+                    }
+                    if let resets = account.resets, resets.count > 0 {
+                        Text(AccountRow.held(resets)).font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Divider()
             HStack(spacing: 12) {
                 Button("Refresh") { limits.refresh() }
                     .disabled(limits.loading)
                     .keyboardShortcut("r")
+                if limits.loading { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
             }
         }
         .padding(14)
-        .frame(width: 380)
+        .frame(width: 460)
         .onAppear { limits.refreshIfStale() }
     }
 }
 
-struct AccountView: View {
+struct Section<Content: View>: View {
+    let title: String
+    let detail: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.headline)
+                Spacer()
+                Text(detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            content
+        }
+    }
+}
+
+/// One pool: a bar with a segment per account, how many accounts are free, and when it runs out at this pace.
+struct PoolRow: View {
+    let pool: Pool
+    @ObservedObject var activity: Activity
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Text(pool.title)
+                    .lineLimit(1)
+                    .frame(width: 84, alignment: .leading)
+                HStack(spacing: 3) {
+                    ForEach(Array(pool.shares.enumerated()), id: \.offset) { _, share in
+                        Bar(percent: share.used, active: activity.count(share.account) > 0)
+                            .help(share.account.name + " · \(Int(share.used.rounded()))%")
+                    }
+                }
+                Text(pool.shares.count == 1 ? "\(Int(pool.shares[0].used.rounded()))%" : "\(pool.free)/\(pool.shares.count) free")
+                    .monospacedDigit()
+                    .foregroundStyle(pool.free == 0 ? Color.red : Color.secondary)
+                    .frame(width: 64, alignment: .trailing)
+            }
+            Text(Self.outlook(pool))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 94)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    static func outlook(_ pool: Pool) -> String {
+        let projection = pool.projection
+        let earliest = pool.shares.compactMap { $0.used >= 100 ? $0.resetsAt : nil }.min()
+        if projection.outNow {
+            return "Out now · back " + when(projection.back ?? earliest)
+        }
+        let pace = pool.pace ?? 0
+        guard pace >= 0.05 else { return "Not used lately" }
+        let rate = Self.rate(pace, accounts: pool.shares.count) + (pool.measured ? "" : " est.")
+        if let out = projection.runsOut {
+            return "Runs out " + when(out) + ", back " + when(projection.back) + " · " + rate
+        }
+        return "Lasts the week · " + rate
+    }
+
+    /// The pace in the pool's own terms: a share of one account, or of the single limit.
+    private static func rate(_ pace: Double, accounts: Int) -> String {
+        let daily = pace * 24
+        if accounts > 1, daily >= 95 { return String(format: "%.1f accounts/day", daily / 100) }
+        return "\(Int(daily.rounded()))%/day"
+    }
+
+    static func when(_ date: Date?) -> String {
+        guard let date else { return "later" }
+        let seconds = date.timeIntervalSinceNow
+        if seconds <= 60 { return "now" }
+        if seconds < 3600 { return "in \(Int(seconds / 60))m" }
+        if seconds < 12 * 3600 { return "in \(Int(seconds / 3600))h \(Int(seconds.truncatingRemainder(dividingBy: 3600) / 60))m" }
+        return date.formatted(.dateTime.weekday(.abbreviated).hour())
+    }
+}
+
+/// Every Claude account on one line each, with its limits in fixed columns so they compare down the list.
+struct AccountTable: View {
+    let accounts: [Account]
+    @ObservedObject var activity: Activity
+
+    var body: some View {
+        let columns = Self.columns(accounts)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("Account").frame(maxWidth: .infinity, alignment: .leading)
+                ForEach(columns, id: \.id) { column in
+                    Text(column.title).frame(width: 66, alignment: .leading)
+                }
+                Text("Resets").frame(width: 58, alignment: .trailing)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            ForEach(accounts) { account in
+                AccountRow(account: account, columns: columns, requests: activity.count(account))
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    struct Column {
+        let id: String
+        let title: String
+    }
+
+    /// All models, then each model family, then the 5-hour limit, when any account has it.
+    static func columns(_ accounts: [Account]) -> [Column] {
+        let ids = Set(accounts.flatMap { $0.limits.map { $0.id } })
+        var columns = [Column(id: "seven_day", title: "Weekly")]
+        for id in ids.filter({ $0.hasPrefix("model:") }).sorted() {
+            columns.append(Column(id: id, title: String(id.dropFirst("model:".count))))
+        }
+        if ids.contains("five_hour") { columns.append(Column(id: "five_hour", title: "5-hour")) }
+        return columns
+    }
+}
+
+struct AccountRow: View {
     let account: Account
+    let columns: [AccountTable.Column]
     /// Requests OpenCode is running on this account right now.
     let requests: Int
     @State private var confirming = false
     @State private var problem: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(account.name)
-                    .fontWeight(.semibold)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer()
-                if requests > 0 {
-                    Text(requests == 1 ? "In use · 1 request" : "In use · \(requests) requests")
-                } else if let plan = account.plan {
-                    Text(plan).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(requests > 0 ? Color.accentColor : Color.clear)
+                        .frame(width: 6, height: 6)
+                    Text(account.name)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(requests > 0 ? "In use · \(requests) request\(requests == 1 ? "" : "s")" : (account.plan ?? ""))
+                ForEach(columns, id: \.id) { column in
+                    let limit = account.limits.first { $0.id == column.id }
+                    HStack(spacing: 5) {
+                        Bar(percent: limit?.percent ?? 0, active: requests > 0)
+                            .frame(width: 26)
+                            .opacity(limit == nil ? 0.3 : 1)
+                        Text(limit.map { "\(Int($0.percent.rounded()))%" } ?? "–")
+                            .monospacedDigit()
+                            .font(.callout)
+                            .foregroundStyle(limit.map { $0.percent >= 100 } == true ? Color.red : Color.primary)
+                    }
+                    .frame(width: 66, alignment: .leading)
+                    .help(limit?.resetsAt.map { "Resets " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "")
+                }
+                Text(Self.next(account).map(Self.short) ?? "")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .frame(width: 58, alignment: .trailing)
             }
             if let error = account.error {
                 Text(error)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-            if !account.limits.isEmpty {
-                // Fixed columns, so the bars line up across accounts and compare at a glance.
-                ForEach(account.limits) { limit in
-                    HStack(spacing: 10) {
-                        Text(limit.label)
-                            .lineLimit(1)
-                            .frame(width: 96, alignment: .leading)
-                        Bar(percent: limit.percent, active: requests > 0)
-                        Text("\(Int(limit.percent.rounded()))%")
-                            .monospacedDigit()
-                            .frame(width: 38, alignment: .trailing)
-                        Text(limit.resetsAt.map(Self.resets) ?? "")
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .frame(width: 108, alignment: .leading)
-                            .help(limit.resetsAt?.formatted(date: .abbreviated, time: .shortened) ?? "")
-                    }
-                }
-            }
-            if let resets = account.resets, resets.count > 0 {
-                Text(Self.held(resets))
-                    .foregroundStyle(.secondary)
             }
             if account.resettable != nil {
                 if confirming {
                     // Claude Code uses the reset as soon as the command runs, so the question is asked here.
                     Text("Claude Code opens in Terminal and uses this account's limit reset right away, if it has one.")
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {
@@ -180,30 +323,35 @@ struct AccountView: View {
                         Button("Cancel") { confirming = false }
                     }
                 } else {
-                    Button("Reset 5-hour limit…") { confirming = true }
+                    Button("Reset 5-hour limit…") { confirming = true }.controlSize(.small)
                 }
             }
             if let problem {
-                Text(problem)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(problem).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    private static func held(_ resets: Resets) -> String {
+    /// When the account is next of use: the latest reset among the limits it is at, else its next reset.
+    static func next(_ account: Account) -> Date? {
+        let blocked = account.limits.filter { $0.percent >= 100 }.compactMap { $0.resetsAt }
+        if let back = blocked.max() { return back }
+        return account.limits.compactMap { $0.resetsAt }.min()
+    }
+
+    static func short(_ date: Date) -> String {
+        let minutes = Int(date.timeIntervalSinceNow / 60)
+        if minutes <= 0 { return "now" }
+        if minutes < 60 { return "\(minutes)m" }
+        let hours = minutes / 60
+        if hours < 24 { return "\(hours)h \(minutes % 60)m" }
+        return "\(hours / 24)d \(hours % 24)h"
+    }
+
+    static func held(_ resets: Resets) -> String {
         let count = resets.count == 1 ? "1 limit reset held" : "\(resets.count) limit resets held"
         guard let date = resets.firstExpires else { return count }
         return "\(count) · first expires \(date.formatted(.dateTime.month(.abbreviated).day().hour().minute()))"
-    }
-
-    private static func resets(_ date: Date) -> String {
-        let minutes = Int(date.timeIntervalSinceNow / 60)
-        if minutes <= 0 { return "resets now" }
-        if minutes < 60 { return "resets in \(minutes)m" }
-        let hours = minutes / 60
-        if hours < 24 { return "resets in \(hours)h \(minutes % 60)m" }
-        return "resets in \(hours / 24)d \(hours % 24)h"
     }
 }
 
