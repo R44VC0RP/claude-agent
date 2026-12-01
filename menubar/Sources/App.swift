@@ -97,7 +97,7 @@ struct Panel: View {
         VStack(alignment: .leading, spacing: 14) {
             if let failure = limits.failure {
                 Text(failure)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.dim)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -113,13 +113,13 @@ struct Panel: View {
                 Divider()
                 Section(title: "ChatGPT", detail: account.email ?? "") {
                     if let error = account.error {
-                        Text(error).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(error).foregroundStyle(Palette.dim).fixedSize(horizontal: false, vertical: true)
                     }
                     ForEach(pools.filter { pool in pool.shares.contains { $0.account.id == account.id } }) { pool in
                         PoolRow(pool: pool, activity: activity)
                     }
                     if let resets = account.resets, resets.count > 0 {
-                        Text(AccountRow.held(resets)).font(.callout).foregroundStyle(.secondary)
+                        Text(AccountRow.held(resets)).font(.callout).foregroundStyle(Palette.dim)
                     }
                 }
             }
@@ -136,6 +136,7 @@ struct Panel: View {
         }
         .padding(14)
         .frame(width: 460)
+        .background(Palette.surface)
         .onAppear { limits.refreshIfStale() }
     }
 }
@@ -150,7 +151,7 @@ struct Section<Content: View>: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(title).font(.headline)
                 Spacer()
-                Text(detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Text(detail).foregroundStyle(Palette.dim).lineLimit(1).truncationMode(.middle)
             }
             content
         }
@@ -176,12 +177,12 @@ struct PoolRow: View {
                 }
                 Text(pool.shares.count == 1 ? "\(Int(pool.shares[0].used.rounded()))%" : "\(pool.free)/\(pool.shares.count) free")
                     .monospacedDigit()
-                    .foregroundStyle(pool.free == 0 ? Color.red : Color.secondary)
+                    .foregroundStyle(pool.free == 0 ? Palette.full : Palette.dim)
                     .frame(width: 64, alignment: .trailing)
             }
             Text(Self.outlook(pool))
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.dim)
                 .padding(.leading, 94)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -235,7 +236,7 @@ struct AccountTable: View {
                 Text("Resets").frame(width: 58, alignment: .trailing)
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.dim)
             ForEach(accounts) { account in
                 AccountRow(account: account, columns: columns, requests: activity.count(account))
             }
@@ -284,27 +285,27 @@ struct AccountRow: View {
                 ForEach(columns, id: \.id) { column in
                     let limit = account.limits.first { $0.id == column.id }
                     HStack(spacing: 5) {
-                        Bar(percent: limit?.percent ?? 0, active: requests > 0)
+                        Bar(percent: limit?.percent ?? 0, active: requests > 0 && limit != nil)
                             .frame(width: 26)
-                            .opacity(limit == nil ? 0.3 : 1)
+                            .opacity(limit == nil ? 0 : 1)
                         Text(limit.map { "\(Int($0.percent.rounded()))%" } ?? "–")
                             .monospacedDigit()
                             .font(.callout)
-                            .foregroundStyle(limit.map { $0.percent >= 100 } == true ? Color.red : Color.primary)
+                            .foregroundStyle(limit.map { $0.percent >= 100 } == true ? Palette.dim : Color.primary)
                     }
                     .frame(width: 66, alignment: .leading)
                     .help(limit?.resetsAt.map { "Resets " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "")
                 }
                 Text(Self.next(account).map(Self.short) ?? "")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.dim)
                     .monospacedDigit()
                     .frame(width: 58, alignment: .trailing)
             }
             if let error = account.error {
                 Text(error)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.dim)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -313,7 +314,7 @@ struct AccountRow: View {
                     // Claude Code uses the reset as soon as the command runs, so the question is asked here.
                     Text("Claude Code opens in Terminal and uses this account's limit reset right away, if it has one.")
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.dim)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Button("Reset now") {
@@ -327,7 +328,7 @@ struct AccountRow: View {
                 }
             }
             if let problem {
-                Text(problem).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(problem).font(.callout).foregroundStyle(Palette.dim).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -363,7 +364,7 @@ struct Bar: View {
     var body: some View {
         GeometryReader { box in
             ZStack(alignment: .leading) {
-                Capsule().fill(.quaternary)
+                Capsule().fill(Palette.track)
                 Capsule().fill(color).frame(width: percent > 0 ? max(4, box.size.width * min(percent, 100) / 100) : 0)
             }
             .modifier(Sweep(active: active, size: box.size))
@@ -373,8 +374,8 @@ struct Bar: View {
 
     /// Orange from 80%, and red once the limit is reached and the plugin skips the account.
     private var color: Color {
-        if percent >= 100 { return .red }
-        if percent >= 80 { return .orange }
+        if percent >= 100 { return Palette.full }
+        if percent >= 80 { return Palette.warn }
         return .primary
     }
 }
@@ -434,4 +435,24 @@ struct Sweep: ViewModifier {
             content
         }
     }
+}
+
+/// Colors chosen for contrast on the panel's dark surface: dim text is about 9:1, the empty track is visible, and a
+/// full limit is a muted red that reads as done instead of an alarm repeated on every row.
+enum Palette {
+    static let surface = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.98, alpha: 1)
+    })
+    static let dim = Color.primary.opacity(0.72)
+    static let track = Color.primary.opacity(0.16)
+    static let full = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(red: 0.93, green: 0.42, blue: 0.40, alpha: 1)
+            : NSColor(red: 0.75, green: 0.18, blue: 0.16, alpha: 1)
+    })
+    static let warn = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(red: 0.96, green: 0.69, blue: 0.34, alpha: 1)
+            : NSColor(red: 0.70, green: 0.42, blue: 0.05, alpha: 1)
+    })
 }
